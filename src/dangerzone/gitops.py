@@ -405,8 +405,16 @@ def _tag_signed(repo, t, name, target, spec, matched, base_env):
                              else t_email),
         GIT_COMMITTER_DATE=t.tagger_date,
     )
+    msg = tag_message(repo, t.sha)
+    # git appends the signature block verbatim: without a trailing newline
+    # (hg-git tags, hand-crafted tags) the -----BEGIN ...----- marker would
+    # be GLUED onto the message's last line, making the signature
+    # undetectable and unverifiable. Completing the line is within the
+    # message-preservation tolerance (the checks compare rstrip'ed)
+    if msg and not msg.endswith(b"\n"):
+        msg += b"\n"
     with tempfile.NamedTemporaryFile(suffix=".dz-tagmsg") as f:
-        f.write(tag_message(repo, t.sha))
+        f.write(msg)
         f.flush()
         # --cleanup=verbatim: -F must not strip '#' lines or whitespace
         r = subprocess.run(

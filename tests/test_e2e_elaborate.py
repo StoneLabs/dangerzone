@@ -178,6 +178,34 @@ def test_refs_with_slashes(factory, rundir, tmp_path, signenv):
     assert OLD[1] not in "\n".join(log_lines(remote, signenv))
 
 
+def test_own_tag_without_trailing_newline_resigns_cleanly(factory, rundir,
+                                                          tmp_path, signenv):
+    """hg-git style tags store their message WITHOUT a trailing newline.
+    Naively re-signing glues the signature block onto the message's last
+    line, which fails the message-preservation check and produces an
+    unverifiable signature. The rewrite must complete the line instead."""
+    def build(src, f):
+        c1 = f.commit(src, OLD, "hg work")
+        msgfile = src / ".." / "hgtagmsg"
+        msgfile.write_bytes(b"Added tag pre_0.0.0-a for changeset 990674")
+        run_git(src, "tag", "-a", "--cleanup=verbatim", "-F", str(msgfile),
+                "pre_0.0.0-a", c1,
+                env=f.ident_env(OLD, "2018-03-20T12:00:00+09:00"))
+
+    remote = factory.make(build)
+    r = run_dz(remote, tmp_path / "work", rundir, signenv,
+               "--push", "--yes", "--no-backup")
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "all checks passed" in r.stdout
+    tag = run_git(remote, "cat-file", "tag", "pre_0.0.0-a", env=signenv)
+    assert "Added tag pre_0.0.0-a for changeset 990674" in tag
+    assert "\n-----BEGIN SSH SIGNATURE-----" in tag  # on its own line
+    assert f"tagger {NEW[0]} <{NEW[1]}>" in tag
+    # the signature must actually verify (allowed_signers maps NEW's email)
+    run_git(remote, "verify-tag", "pre_0.0.0-a", env=signenv)
+
+
 def test_nested_own_tag_fails_safely(factory, rundir, tmp_path, signenv):
     """An own annotated tag pointing at another TAG is unsupported: the repo
     must fail loudly and the remote must stay untouched."""
