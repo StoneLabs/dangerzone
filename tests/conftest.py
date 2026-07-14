@@ -84,12 +84,25 @@ class RepoFactory:
         )
 
     def commit(self, src, ident, msg, date="2020-01-01T12:00:00+09:00",
-               fname="f.txt"):
+               fname="f.txt", sign=False):
+        return self.commit_split(src, ident, ident, msg, date=date,
+                                 fname=fname, sign=sign)
+
+    def commit_split(self, src, author, committer, msg,
+                     date="2020-01-01T12:00:00+09:00", fname="f.txt",
+                     sign=False):
+        """A commit whose author and committer differ (rebases, patches
+        applied by someone else)."""
+        name, email = author
+        env = dict(
+            self.ident_env(committer, date),
+            GIT_AUTHOR_NAME=name, GIT_AUTHOR_EMAIL=email,
+        )
         with (src / fname).open("a") as f:
-            f.write(msg + "\n")
+            f.write(msg.splitlines()[0] + "\n")
         run_git(src, "add", "-A", env=self.env)
-        run_git(src, "commit", "-q", "-m", msg,
-                env=self.ident_env(ident, date))
+        run_git(src, "commit", "-q", *(["-S"] if sign else []), "-m", msg,
+                env=env)
         return run_git(src, "rev-parse", "HEAD", env=self.env).strip()
 
     def make(self, build):
@@ -119,19 +132,24 @@ def rundir(tmp_path):
     return d
 
 
-def run_dz(remote, workdir, rundir, env, *extra):
-    """Invoke the real CLI non-interactively against a local bare remote."""
-    repo = f"acme/{remote.name.removesuffix('.git')}"
+def run_dz_repos(repo_names, remotes_dir, workdir, rundir, env, *extra):
+    """Invoke the real CLI non-interactively for several repos at once."""
     r = subprocess.run(
         [sys.executable, "-m", "dangerzone.cli", *BASE_ARGS,
-         "--repos", repo,
-         "--url-template", f"{remote.parent}/{{name}}.git",
+         "--repos", *repo_names,
+         "--url-template", f"{remotes_dir}/{{name}}.git",
          "--work-dir", str(workdir), *extra],
         cwd=rundir, env=env, capture_output=True, text=True,
         stdin=subprocess.DEVNULL,
     )
     assert "Traceback" not in r.stderr, r.stderr
     return r
+
+
+def run_dz(remote, workdir, rundir, env, *extra):
+    """Invoke the real CLI non-interactively against a local bare remote."""
+    repo = f"acme/{remote.name.removesuffix('.git')}"
+    return run_dz_repos([repo], remote.parent, workdir, rundir, env, *extra)
 
 
 # --- snapshot helpers -------------------------------------------------------
@@ -150,6 +168,25 @@ def log_lines(remote, env):
                   "--format=%an <%ae>|%cn <%ce>|%ad|%s",
                   "--date=iso-strict", env=env)
     return sorted(out.splitlines())
+
+
+def topology(remote, env):
+    """The commit graph keyed by (unique) subject: {subject: [parent
+    subjects in order]}. Hashes change across a rewrite, subjects and the
+    graph shape must not."""
+    out = run_git(remote, "log", "--all", "--format=%H|%P|%s", env=env)
+    subj, parents = {}, {}
+    for line in out.splitlines():
+        h, p, s = line.split("|", 2)
+        subj[h], parents[h] = s, p.split()
+    return {subj[h]: [subj[p] for p in ps] for h, ps in parents.items()}
+
+
+def sha_by_subject(remote, subject, env):
+    out = run_git(remote, "log", "--all", "--format=%H", "-1",
+                  "--fixed-strings", "--grep", subject, env=env)
+    assert out.strip(), f"no commit with subject {subject!r}"
+    return out.strip()
 
 
 def build_mixed(src, f):
