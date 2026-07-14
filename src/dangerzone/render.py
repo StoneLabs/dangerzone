@@ -41,6 +41,21 @@ def ask(q):
     return ans
 
 
+def ask_yns(message):
+    """Y/n/s: enter or y proceeds, n declines, s opens the force-include
+    selection. Returns 'y', 'n' or 's'."""
+    raw = ask(questionary.text(
+        f"{message} [Y/n/s]:",
+        validate=lambda t: t.strip().lower()
+        in ("", "y", "yes", "n", "no", "s", "select")
+        or "y(es), n(o), or s to select untouched idents to force-include",
+    ))
+    low = raw.strip().lower()
+    if low in ("s", "select"):
+        return "s"
+    return "y" if low in ("", "y", "yes") else "n"
+
+
 def ask_yn(message):
     """A y/n question with NO default: enter alone is not an answer, the
     user must type y(es) or n(o). For the gates where a reflexive enter
@@ -119,8 +134,9 @@ def render_untouched(rows, limit=30):
     console.print(t)
     console.print(
         "[dim]scan this list for missed variants of YOUR identity (an old "
-        "employer address, a typo, a university account); abort and re-run "
-        "with more --old-email values if you spot one[/]"
+        "employer address, a typo, a broken 'Name <Name>' ident from an hg "
+        "import): answer s at the prompt to force-include them for this "
+        "repo, or re-run with more --old-email values[/]"
     )
 
 

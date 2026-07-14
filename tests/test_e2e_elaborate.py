@@ -206,6 +206,63 @@ def test_own_tag_without_trailing_newline_resigns_cleanly(factory, rundir,
     run_git(remote, "verify-tag", "pre_0.0.0-a", env=signenv)
 
 
+def test_broken_name_as_email_ident_purged_via_flag(factory, rundir,
+                                                    tmp_path, signenv):
+    """hg-git can leave idents whose EMAIL field holds the author's NAME
+    ('Jane Legacy <Jane Legacy>'). Such a value is accepted as --old-email
+    (with a warning) and purged like any other."""
+    def build(src, f):
+        f.commit(src, (OLD[0], OLD[0]), "hg artifact")
+
+    remote = factory.make(build)
+    r = run_dz(remote, tmp_path / "work", rundir, signenv,
+               "--old-email", OLD[0], "--push", "--yes", "--no-backup")
+
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "does not look like an email address" in r.stdout  # the warning
+    assert "PUSHED" in r.stdout
+    out = run_git(remote, "log", "--format=%an <%ae>|%cn <%ce>",
+                  env=signenv).strip()
+    assert out == f"{NEW[0]} <{NEW[1]}>|{NEW[0]} <{NEW[1]}>"
+
+
+def test_force_include_rewrites_picked_ident_completely(factory, signenv):
+    """The [Y/n/s] force-include: a picked untouched ident is rewritten
+    wholesale (new name + new email) even though the normal scan misses
+    it, and only for the pair the user picked."""
+    from dangerzone.checks import (RewriteSpec, matched_ident_set,
+                                   planned_rewrites, untouched_idents)
+    from dangerzone.gitops import snapshot
+    from dangerzone.pipeline import _force_include
+
+    remote = factory.make(
+        lambda src, f: f.commit(src, (OLD[0], OLD[0]), "hg artifact"))
+    spec = RewriteSpec(old_emails=(OLD[1],), new_email=NEW[1],
+                       old_names=(OLD[0],), new_name=NEW[0])
+    before = snapshot(remote)
+
+    matched = matched_ident_set(before, spec)
+    assert not planned_rewrites(before, spec, matched)  # scan misses it
+    broken = (OLD[0], OLD[0])
+    assert (broken, 2) in untouched_idents(before, spec, matched)
+
+    spec, matched = _force_include(before, spec, [broken])
+    plan = planned_rewrites(before, spec, matched)
+    assert plan == {
+        (f"{OLD[0]} <{OLD[0]}>", f"{NEW[0]} <{NEW[1]}>"):
+        {"roles": {"author", "committer"}, "count": 2},
+    }
+    assert not untouched_idents(before, spec, matched)
+
+
+def test_email_input_splitting():
+    from dangerzone.cli import _split_emails
+    assert _split_emails("a@x, b@y,  Jane Legacy") \
+        == ["a@x", "b@y", "Jane Legacy"]
+    assert _split_emails("a@x b@y") == ["a@x b@y"]  # comma is the ONLY separator
+    assert _split_emails("  ") == []
+
+
 def test_nested_own_tag_fails_safely(factory, rundir, tmp_path, signenv):
     """An own annotated tag pointing at another TAG is unsupported: the repo
     must fail loudly and the remote must stay untouched."""

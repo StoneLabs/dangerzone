@@ -5,7 +5,6 @@ asked interactively, step by step."""
 import argparse
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -98,9 +97,14 @@ def build_parser():
     return p
 
 
+def _split_emails(raw):
+    """Comma-separated, comma ONLY: values with spaces (a broken
+    'Name <Name>' ident's email field) must survive as one token."""
+    return [t.strip() for t in raw.split(",") if t.strip()]
+
+
 def _valid_emails(raw):
-    tokens = [t for t in re.split(r"[,\s]+", raw.strip()) if t]
-    return bool(tokens) and all("@" in t for t in tokens)
+    return bool(_split_emails(raw))
 
 
 def wizard(args):
@@ -114,12 +118,13 @@ def wizard(args):
 
     if not args.old_emails:
         raw = ask(questionary.text(
-            "Old email(s) to purge (case-insensitive; "
-            "separate several with spaces or commas):",
+            "Old email(s) to purge (case-insensitive; comma-separated; "
+            "a value without @ is fine and is matched against broken "
+            "ident email fields like 'Name <Name>'):",
             validate=lambda s: _valid_emails(s)
-            or "enter one or more email addresses",
+            or "enter one or more email addresses (comma-separated)",
         ))
-        args.old_emails = [e for e in re.split(r"[,\s]+", raw.strip()) if e]
+        args.old_emails = _split_emails(raw)
 
     if not args.new_email:
         args.new_email = ask(questionary.text(
@@ -171,9 +176,17 @@ def validate(args):
     if not args.old_emails or not args.new_email:
         die("missing --old-email / --new-email "
             "(running without a TTY requires them as flags)")
-    for e in args.old_emails + [args.new_email]:
+    if " " in args.new_email or "@" not in args.new_email:
+        die(f"'{escape(args.new_email)}' does not look like an email address")
+    for e in args.old_emails:
         if " " in e or "@" not in e:
-            die(f"'{escape(e)}' does not look like an email address")
+            console.print(
+                f"[yellow]warning:[/] old email '{escape(e)}' does not look "
+                "like an email address. It is still matched (exact, "
+                "case-insensitive) against ident email FIELDS, which is "
+                "exactly right for broken idents like 'Name <Name>' left "
+                "behind by hg-git imports"
+            )
     if args.new_email.lower() in (e.lower() for e in args.old_emails):
         die("the new email must differ from every old email "
             "(emails match case-insensitively)")

@@ -38,6 +38,7 @@ from .gitops import (
 from .render import (
     ask,
     ask_yn,
+    ask_yns,
     console,
     die,
     okline,
@@ -166,6 +167,19 @@ def _set_archived(repo, archived):
     return r.returncode == 0, r.stderr.strip()
 
 
+def _force_include(before, spec, picked):
+    """Extend the per-repo spec so every picked (name, email) ident is
+    rewritten COMPLETELY (new name + new email). The email is matched like
+    an extra old email (so 'Name <Name>' hg artifacts work too); the pair
+    itself is force-added to the matched set so the name changes even when
+    the name scan would not have caught it."""
+    extra = tuple(em for _, em in picked
+                  if em.lower() != spec.new_email.lower())
+    spec = replace(spec, old_emails=tuple(
+        dict.fromkeys(spec.old_emails + extra)))
+    return spec, matched_ident_set(before, spec) | set(picked)
+
+
 def process_repo(repo, url, workdir, spec, args, verify_ok, base_env,
                  interactive, repo_meta=None):
     name = repo.rsplit("/", 1)[-1]
@@ -254,17 +268,37 @@ def process_repo(repo, url, workdir, spec, args, verify_ok, base_env,
         res.status = "SKIPPED (already clean)"
         return res
 
-    render_untouched(untouched_idents(before, spec, matched))
+    untouched = untouched_idents(before, spec, matched)
+    render_untouched(untouched)
 
-    if confirms:
-        go = ask(questionary.confirm(
+    while confirms:
+        answer = ask_yns(
             f"Apply exactly these rewrites to the LOCAL mirror of {repo}? "
-            "(nothing is pushed in this step)",
-            default=True,
-        ))
-        if not go:
+            "(nothing is pushed in this step; s: force-include untouched "
+            "idents for this repo)")
+        if answer == "y":
+            break
+        if answer == "n":
             res.status = "DECLINED (mirror cloned but untouched)"
             return res
+        if not untouched:
+            console.print("[yellow]no untouched idents left to include[/]")
+            continue
+        picked = ask(questionary.checkbox(
+            "Select idents to rewrite COMPLETELY (new name + new email), "
+            "in THIS repo only:",
+            choices=[
+                questionary.Choice(f"{nm} <{em}>  ({n} use(s))",
+                                   value=(nm, em))
+                for (nm, em), n in untouched
+            ],
+        ))
+        if picked:
+            spec, matched = _force_include(before, spec, picked)
+            plan = planned_rewrites(before, spec, matched)
+            render_plan(plan)
+            untouched = untouched_idents(before, spec, matched)
+            render_untouched(untouched)
 
     # push mode: keep a pristine copy of the mirror BEFORE anything is
     # rewritten, so the remote can be restored after a bad push with
