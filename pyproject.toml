@@ -1,0 +1,22 @@
+[project]
+name = "dangerzone"
+version = "0.1.0"
+description = "Rewrite your author/committer identity across your GitHub repos: all branches and tags, signed, with before/after diffs and sanity checks"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "rich>=13.7",
+    "questionary>=2.0",
+]
+
+[project.scripts]
+dangerzone = "dangerzone.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.25,<0.12.0"]
+build-backend = "uv_build"

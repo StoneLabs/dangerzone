@@ -1,0 +1,17 @@
+# python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+
+# uv / virtualenv
+.venv/
+
+# local rewrite work dirs (--work-dir), if placed inside the repo
+*.git/
+dangerzone.*/
+
+# run artifacts (pre-rewrite backups, full run transcript)
+backups/
+report.log
